@@ -86,7 +86,7 @@ class UpdateManager(QObject):
         self._last_checked: str | None = settings.get("last_update_check")
 
         self.github = GitHubService(
-            owner=str(settings.get("github_owner", "USERNAME")),
+            owner=str(settings.get("github_owner", "dasunwg")),
             repo=str(settings.get("github_repo", "vega-network-monitor")),
         )
         self.downloader = DownloadService()
