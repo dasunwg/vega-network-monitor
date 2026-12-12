@@ -7,6 +7,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from src.core.network_engine import TelemetrySnapshot
+from src.system.theme_detector import ThemeMode
+from src.ui.theme import get_palette
 
 
 def format_bytes(num_bytes: int, preferred_unit: str = "GB") -> str:
@@ -45,12 +47,17 @@ class OverviewPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._theme = ThemeMode.LIGHT
+        self._connected_state: bool | None = None
+        self._connected_type = ""
         self._speed_unit = "Mbps"
         self._data_unit = "GB"
         self._dl_bit_unit = "Mbps"
         self._ul_bit_unit = "Mbps"
         self._dl_history: deque[float] = deque([0.0] * 60, maxlen=60)
         self._ul_history: deque[float] = deque([0.0] * 60, maxlen=60)
+        self._muted_labels: list[QLabel] = []
+        self._muted_small_labels: list[QLabel] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -59,14 +66,10 @@ class OverviewPage(QWidget):
         # Header row
         header = QHBoxLayout()
         self.nav_toggle_btn = QPushButton("☰")
+        self.nav_toggle_btn.setObjectName("NavToggleButton")
         self.nav_toggle_btn.setFixedSize(30, 28)
         self.nav_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.nav_toggle_btn.setToolTip("Hide navigation menu")
-        self.nav_toggle_btn.setStyleSheet(
-            "QPushButton { background: #FFFFFF; border: 1px solid #D0D5E0; border-radius: 6px; "
-            "color: #1B1B23; font-size: 13px; font-weight: 700; }"
-            "QPushButton:hover { border-color: #2A14B4; background: #EDF1F7; }"
-        )
         self.nav_toggle_btn.clicked.connect(self.nav_toggle_requested.emit)
         header.addWidget(self.nav_toggle_btn)
         header.addSpacing(6)
@@ -76,22 +79,14 @@ class OverviewPage(QWidget):
         h1 = QLabel("Overview")
         h1.setStyleSheet("font-size: 20px; font-weight: 700;")
         sub = QLabel("Real-time throughput, session usage, and active interface telemetry")
-        sub.setStyleSheet("font-size: 12px; color: #464554;")
+        self._muted_labels.append(sub)
         title_box.addWidget(h1)
         title_box.addWidget(sub)
         header.addLayout(title_box)
         header.addStretch(1)
 
         self.status_badge = QLabel("● Connected")
-        self.status_badge.setStyleSheet(
-            "background-color: #D1FAE5; color: #003827; border-radius: 10px;"
-            "padding: 3px 10px; font-size: 11px; font-weight: 600;"
-        )
         self.interval_badge = QLabel("Auto-refresh 1.0s")
-        self.interval_badge.setStyleSheet(
-            "background-color: #E6EBF2; color: #464554; border-radius: 6px;"
-            "padding: 3px 10px; font-size: 11px; font-weight: 600;"
-        )
         header.addWidget(self.status_badge)
         header.addWidget(self.interval_badge)
         root.addLayout(header)
@@ -100,11 +95,11 @@ class OverviewPage(QWidget):
         top_grid = QHBoxLayout()
         top_grid.setSpacing(12)
 
-        self.dl_primary, self.dl_secondary, self.dl_sess_lbl, self.dl_tot_lbl, dl_card = self._build_speed_card(
-            "Download Speed", "RX", "#2A14B4"
+        self.dl_primary, self.dl_secondary, self.dl_sess_lbl, self.dl_tot_lbl, self.dl_tag, dl_card = self._build_speed_card(
+            "Download Speed", "RX"
         )
-        self.ul_primary, self.ul_secondary, self.ul_sess_lbl, self.ul_tot_lbl, ul_card = self._build_speed_card(
-            "Upload Speed", "TX", "#006C4E"
+        self.ul_primary, self.ul_secondary, self.ul_sess_lbl, self.ul_tot_lbl, self.ul_tag, ul_card = self._build_speed_card(
+            "Upload Speed", "TX"
         )
         conn_card = self._build_connection_card()
 
@@ -124,20 +119,17 @@ class OverviewPage(QWidget):
         chart_title = QLabel("Live Bandwidth History")
         chart_title.setStyleSheet("font-size: 14px; font-weight: 600;")
         chart_sub = QLabel("60-second throughput window")
-        chart_sub.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.append(chart_sub)
         chart_hdr.addWidget(chart_title)
         chart_hdr.addWidget(chart_sub)
         chart_hdr.addStretch(1)
-        dl_leg = QLabel("■ Download")
-        dl_leg.setStyleSheet("color: #2A14B4; font-size: 11px; font-weight: 600;")
-        ul_leg = QLabel("■ Upload")
-        ul_leg.setStyleSheet("color: #006C4E; font-size: 11px; font-weight: 600;")
-        chart_hdr.addWidget(dl_leg)
-        chart_hdr.addWidget(ul_leg)
+        self.dl_leg = QLabel("■ Download")
+        self.ul_leg = QLabel("■ Upload")
+        chart_hdr.addWidget(self.dl_leg)
+        chart_hdr.addWidget(self.ul_leg)
         chart_layout.addLayout(chart_hdr)
 
         self.plot = pg.PlotWidget()
-        self.plot.setBackground("#EDF1F7")
         self.plot.showGrid(x=False, y=True, alpha=0.35)
         self.plot.setMenuEnabled(False)
         self.plot.setMouseEnabled(x=False, y=False)
@@ -164,7 +156,9 @@ class OverviewPage(QWidget):
         bottom_row.addWidget(tot_card, 1)
         root.addLayout(bottom_row)
 
-    def _build_speed_card(self, title: str, tag: str, accent: str):
+        self.apply_theme(ThemeMode.LIGHT)
+
+    def _build_speed_card(self, title: str, tag: str):
         card = QFrame()
         card.setObjectName("Card")
         lay = QVBoxLayout(card)
@@ -175,7 +169,6 @@ class OverviewPage(QWidget):
         t = QLabel(title)
         t.setStyleSheet("font-size: 13px; font-weight: 600;")
         tg = QLabel(tag)
-        tg.setStyleSheet(f"color: {accent}; font-size: 11px; font-weight: 700;")
         hdr.addWidget(t)
         hdr.addStretch(1)
         hdr.addWidget(tg)
@@ -185,7 +178,6 @@ class OverviewPage(QWidget):
         primary = QLabel("0.0 Mbps")
         primary.setStyleSheet("font-family: Consolas, monospace; font-size: 22px; font-weight: 700;")
         secondary = QLabel("0.00 MB/s")
-        secondary.setStyleSheet(f"font-family: Consolas, monospace; font-size: 12px; color: {accent};")
         speed_row.addWidget(primary)
         speed_row.addStretch(1)
         speed_row.addWidget(secondary)
@@ -193,9 +185,8 @@ class OverviewPage(QWidget):
 
         grid = QGridLayout()
         s_lbl = QLabel("Current session")
-        s_lbl.setStyleSheet("font-size: 11px; color: #464554;")
         t_lbl = QLabel("Total")
-        t_lbl.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.extend([s_lbl, t_lbl])
         s_val = QLabel("0.0 MB")
         s_val.setStyleSheet("font-family: Consolas, monospace; font-size: 12px; font-weight: 600;")
         t_val = QLabel("0.0 MB")
@@ -205,7 +196,7 @@ class OverviewPage(QWidget):
         grid.addWidget(s_val, 1, 0)
         grid.addWidget(t_val, 1, 1)
         lay.addLayout(grid)
-        return primary, secondary, s_val, t_val, card
+        return primary, secondary, s_val, t_val, tg, card
 
     def _build_connection_card(self) -> QFrame:
         card = QFrame()
@@ -217,13 +208,12 @@ class OverviewPage(QWidget):
         hdr = QHBoxLayout()
         t = QLabel("Active Connection")
         t.setStyleSheet("font-size: 13px; font-weight: 600;")
-        inspect_btn = QPushButton("Inspect")
-        inspect_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        inspect_btn.setStyleSheet("border: none; background: transparent; color: #2A14B4; font-size: 11px; font-weight: 600;")
-        inspect_btn.clicked.connect(self.inspect_requested.emit)
+        self.inspect_btn = QPushButton("Inspect")
+        self.inspect_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.inspect_btn.clicked.connect(self.inspect_requested.emit)
         hdr.addWidget(t)
         hdr.addStretch(1)
-        hdr.addWidget(inspect_btn)
+        hdr.addWidget(self.inspect_btn)
         lay.addLayout(hdr)
 
         self.conn_adapter = self._kv_row(lay, "Adapter", "Detecting...")
@@ -235,7 +225,7 @@ class OverviewPage(QWidget):
     def _kv_row(self, parent_layout: QVBoxLayout, key: str, default: str) -> QLabel:
         row = QHBoxLayout()
         k = QLabel(key)
-        k.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.append(k)
         v = QLabel(default)
         v.setAlignment(Qt.AlignmentFlag.AlignRight)
         v.setStyleSheet("font-size: 12px; font-weight: 600;")
@@ -256,7 +246,7 @@ class OverviewPage(QWidget):
         t = QLabel(title)
         t.setStyleSheet("font-size: 12px; font-weight: 600;")
         s = QLabel(subtitle)
-        s.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.append(s)
         left.addWidget(t)
         left.addWidget(s)
         lay.addLayout(left)
@@ -267,9 +257,8 @@ class OverviewPage(QWidget):
         dl_l = QVBoxLayout(dl_box)
         dl_l.setContentsMargins(10, 6, 10, 6)
         dl_t = QLabel("Download")
-        dl_t.setStyleSheet("font-size: 10px; color: #464554;")
+        self._muted_small_labels.append(dl_t)
         dl_v = QLabel("0.0 MB")
-        dl_v.setStyleSheet("font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: #2A14B4;")
         dl_l.addWidget(dl_t)
         dl_l.addWidget(dl_v)
 
@@ -278,15 +267,84 @@ class OverviewPage(QWidget):
         ul_l = QVBoxLayout(ul_box)
         ul_l.setContentsMargins(10, 6, 10, 6)
         ul_t = QLabel("Upload")
-        ul_t.setStyleSheet("font-size: 10px; color: #464554;")
+        self._muted_small_labels.append(ul_t)
         ul_v = QLabel("0.0 MB")
-        ul_v.setStyleSheet("font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: #006C4E;")
         ul_l.addWidget(ul_t)
         ul_l.addWidget(ul_v)
 
         lay.addWidget(dl_box)
         lay.addWidget(ul_box)
         return dl_v, ul_v, card
+
+    def apply_theme(self, mode: ThemeMode) -> None:
+        self._theme = mode
+        p = get_palette(mode)
+
+        for lbl in self._muted_labels:
+            lbl.setStyleSheet(f"font-size: 11px; color: {p['text_muted']};")
+        for lbl in self._muted_small_labels:
+            lbl.setStyleSheet(f"font-size: 10px; color: {p['text_muted']};")
+
+        self.interval_badge.setStyleSheet(
+            f"background-color: {p['surface_mid']}; color: {p['text_muted']}; border-radius: 6px;"
+            "padding: 3px 10px; font-size: 11px; font-weight: 600;"
+        )
+        self._apply_status_badge_style()
+
+        self.dl_tag.setStyleSheet(f"color: {p['primary']}; font-size: 11px; font-weight: 700;")
+        self.ul_tag.setStyleSheet(f"color: {p['secondary']}; font-size: 11px; font-weight: 700;")
+        self.dl_secondary.setStyleSheet(f"font-family: Consolas, monospace; font-size: 12px; color: {p['primary']};")
+        self.ul_secondary.setStyleSheet(f"font-family: Consolas, monospace; font-size: 12px; color: {p['secondary']};")
+        self.inspect_btn.setStyleSheet(
+            f"border: none; background: transparent; color: {p['primary']}; font-size: 11px; font-weight: 600;"
+        )
+        self.dl_leg.setStyleSheet(f"color: {p['primary']}; font-size: 11px; font-weight: 600;")
+        self.ul_leg.setStyleSheet(f"color: {p['secondary']}; font-size: 11px; font-weight: 600;")
+
+        self.sess_dl_box.setStyleSheet(
+            f"font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: {p['primary']};"
+        )
+        self.tot_dl_box.setStyleSheet(
+            f"font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: {p['primary']};"
+        )
+        self.sess_ul_box.setStyleSheet(
+            f"font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: {p['secondary']};"
+        )
+        self.tot_ul_box.setStyleSheet(
+            f"font-family: Consolas, monospace; font-size: 12px; font-weight: 700; color: {p['secondary']};"
+        )
+
+        self.plot.setBackground(p["surface_low"])
+        axis_pen = pg.mkPen(p["border"])
+        for axis_name in ("left", "bottom"):
+            axis = self.plot.getAxis(axis_name)
+            axis.setPen(axis_pen)
+            axis.setTextPen(p["text_muted"])
+
+        dl_fill = (129, 140, 248, 42) if mode == ThemeMode.DARK else (67, 56, 202, 36)
+        ul_fill = (52, 211, 153, 34) if mode == ThemeMode.DARK else (0, 108, 78, 28)
+        self.dl_curve.setPen(pg.mkPen(p["primary"], width=2.2))
+        self.dl_curve.setBrush(dl_fill)
+        self.ul_curve.setPen(pg.mkPen(p["secondary"], width=2.0))
+        self.ul_curve.setBrush(ul_fill)
+
+    def _apply_status_badge_style(self) -> None:
+        p = get_palette(self._theme)
+        if self._connected_state is False:
+            self.status_badge.setText("● Disconnected")
+            self.status_badge.setStyleSheet(
+                f"background-color: {p['error_soft']}; color: {p['error_text']}; border-radius: 10px;"
+                "padding: 3px 10px; font-size: 11px; font-weight: 600;"
+            )
+        else:
+            if self._connected_state is True and self._connected_type:
+                self.status_badge.setText(f"● Connected · {self._connected_type}")
+            else:
+                self.status_badge.setText("● Connected")
+            self.status_badge.setStyleSheet(
+                f"background-color: {p['secondary_soft']}; color: {p['secondary_text']}; border-radius: 10px;"
+                "padding: 3px 10px; font-size: 11px; font-weight: 600;"
+            )
 
     def set_units(self, speed_unit: str, data_unit: str) -> None:
         self._speed_unit = speed_unit
@@ -304,18 +362,9 @@ class OverviewPage(QWidget):
         self.interval_badge.setText(f"Auto-refresh {interval_ms / 1000:.1f}s")
 
     def update_telemetry(self, snap: TelemetrySnapshot) -> None:
-        if snap.connected:
-            self.status_badge.setText(f"● Connected · {snap.connection_type}")
-            self.status_badge.setStyleSheet(
-                "background-color: #D1FAE5; color: #003827; border-radius: 10px;"
-                "padding: 3px 10px; font-size: 11px; font-weight: 600;"
-            )
-        else:
-            self.status_badge.setText("● Disconnected")
-            self.status_badge.setStyleSheet(
-                "background-color: #FFDAD6; color: #93000A; border-radius: 10px;"
-                "padding: 3px 10px; font-size: 11px; font-weight: 600;"
-            )
+        self._connected_state = bool(snap.connected)
+        self._connected_type = snap.connection_type
+        self._apply_status_badge_style()
 
         dl_bit_str, self._dl_bit_unit = format_bit_speed(snap.rx_bps, self._dl_bit_unit)
         ul_bit_str, self._ul_bit_unit = format_bit_speed(snap.tx_bps, self._ul_bit_unit)

@@ -23,8 +23,8 @@ def load_installed_version() -> str:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
     version_file = base / "version.txt"
     if version_file.exists():
-        return version_file.read_text(encoding="utf-8").strip() or "1.1.0"
-    return "1.1.0"
+        return version_file.read_text(encoding="utf-8").strip() or "1.1.1"
+    return "1.1.1"
 
 
 def configure_logging() -> Path:

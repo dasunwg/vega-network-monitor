@@ -21,6 +21,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "data_unit": "GB",
     "retention_days": 30,
     "auto_check_updates": True,
+    "update_channel": "stable",
     "github_owner": "dasunwg",
     "github_repo": "vega-network-monitor",
     "last_update_check": None,
@@ -56,6 +57,10 @@ class SettingsManager:
                     # Migrate legacy placeholder from pre-release configs while preserving custom overrides
                     if merged.get("github_owner") in (None, "", "USERNAME"):
                         merged["github_owner"] = DEFAULT_SETTINGS["github_owner"]
+                    if str(merged.get("update_channel", "")).lower() not in ("stable", "developer"):
+                        merged["update_channel"] = "stable"
+                    else:
+                        merged["update_channel"] = str(merged["update_channel"]).lower()
                     self._settings = merged
             except (OSError, json.JSONDecodeError) as exc:
                 logger.warning(

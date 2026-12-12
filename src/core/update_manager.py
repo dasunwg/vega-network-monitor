@@ -11,7 +11,7 @@ from packaging.version import InvalidVersion, Version
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
 from src.services.download_service import DownloadCancelled, DownloadError, DownloadProgress, DownloadService
-from src.services.github_service import GitHubRelease, GitHubService, GitHubServiceError
+from src.services.github_service import GitHubRelease, GitHubService, GitHubServiceError, UpdateChannel
 from src.services.verification_service import VerificationService
 from src.storage.database import DatabaseManager
 from src.storage.settings_manager import SettingsManager, get_app_data_dir
@@ -38,6 +38,7 @@ class UpdateStatusSnapshot:
     installer_path: Path | None
     progress: DownloadProgress | None
     message: str
+    channel: str = UpdateChannel.STABLE.value
 
 
 def is_newer_version(installed: str, candidate: str) -> bool:
@@ -79,6 +80,7 @@ class UpdateManager(QObject):
         self._updates_dir.mkdir(parents=True, exist_ok=True)
 
         self._logger = logging.getLogger("vega.updates")
+        self._channel = UpdateChannel.normalize(settings.get("update_channel", UpdateChannel.STABLE.value))
         self._current_release: GitHubRelease | None = None
         self._verified_installer: Path | None = None
         self._state = UpdateState.UP_TO_DATE
@@ -92,6 +94,25 @@ class UpdateManager(QObject):
         self.downloader = DownloadService()
         self.verifier = VerificationService()
 
+    @property
+    def channel(self) -> UpdateChannel:
+        return self._channel
+
+    def set_channel(self, channel: str | UpdateChannel, trigger_check: bool = True) -> None:
+        normalized = UpdateChannel.normalize(channel)
+        if normalized == self._channel:
+            return
+        self._channel = normalized
+        self.settings.set("update_channel", normalized.value)
+        self._current_release = None
+        self._verified_installer = None
+        if self._state in (UpdateState.UPDATE_AVAILABLE, UpdateState.READY_TO_INSTALL, UpdateState.FAILED):
+            self._state = UpdateState.UP_TO_DATE
+            self._latest_version = self.installed_version
+        self.status_changed.emit(self.current_snapshot("Update channel changed."))
+        if trigger_check:
+            self.check_for_updates()
+
     def current_snapshot(self, message: str = "Up to date", progress: DownloadProgress | None = None) -> UpdateStatusSnapshot:
         return UpdateStatusSnapshot(
             state=self._state,
@@ -102,6 +123,7 @@ class UpdateManager(QObject):
             installer_path=self._verified_installer,
             progress=progress,
             message=message,
+            channel=self._channel.value,
         )
 
     def check_for_updates(self) -> None:
@@ -112,8 +134,9 @@ class UpdateManager(QObject):
         self._pool.start(_TaskRunnable(self._run_check))
 
     def _run_check(self) -> None:
+        channel = self._channel
         try:
-            release = self.github.fetch_latest_stable_release()
+            release = self.github.fetch_latest_release(channel)
             now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
             self._last_checked = now_str
             self.settings.set("last_update_check", now_str)
@@ -122,7 +145,8 @@ class UpdateManager(QObject):
 
             if is_newer_version(self.installed_version, release.version):
                 self._state = UpdateState.UPDATE_AVAILABLE
-                msg = f"Update v{release.version} is available."
+                label = "Developer beta" if release.prerelease else "Update"
+                msg = f"{label} v{release.version} is available."
                 self.db.log_update_event(self.installed_version, release.version, "update_available", msg)
                 self.status_changed.emit(self.current_snapshot(msg))
             else:

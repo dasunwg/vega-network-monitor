@@ -6,15 +6,16 @@ from PySide6.QtWidgets import QApplication
 
 from src.core.app_controller import AppController
 from src.system.single_instance import SingleInstanceGuard
+from src.system.theme_detector import detect_windows_app_theme
 from src.ui.main_window import MainWindow
-from src.ui.theme import APP_QSS
+from src.ui.theme import build_app_qss
 
 
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("VEGA")
     app.setOrganizationName("VEGA")
-    app.setStyleSheet(APP_QSS)
+    app.setStyleSheet(build_app_qss(detect_windows_app_theme()))
 
     guard = SingleInstanceGuard()
     if not guard.acquire():

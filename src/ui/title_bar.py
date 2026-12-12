@@ -7,6 +7,8 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from src.core.update_manager import UpdateState, UpdateStatusSnapshot
+from src.system.theme_detector import ThemeMode
+from src.ui.theme import get_palette
 
 
 class TitleBar(QFrame):
@@ -17,6 +19,8 @@ class TitleBar(QFrame):
     def __init__(self, window: QWidget, version: str) -> None:
         super().__init__(window)
         self._window = window
+        self._theme = ThemeMode.LIGHT
+        self._pill_variant = "neutral"
         self.setObjectName("TitleBar")
         self.setFixedHeight(36)
 
@@ -24,28 +28,21 @@ class TitleBar(QFrame):
         layout.setContentsMargins(12, 0, 0, 0)
         layout.setSpacing(8)
 
-        badge = QLabel("V")
-        badge.setFixedSize(20, 20)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setStyleSheet(
-            "background-color: #2A14B4; color: #FFFFFF; border-radius: 5px;"
-            "font-weight: 700; font-size: 11px;"
-        )
-        title = QLabel("VEGA")
-        title.setStyleSheet("font-weight: 700; font-size: 13px; color: #1B1B23;")
-        ver_lbl = QLabel(f"v{version}")
-        ver_lbl.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #464554;")
+        self.badge = QLabel("V")
+        self.badge.setFixedSize(20, 20)
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_lbl = QLabel("VEGA")
+        self.ver_lbl = QLabel(f"v{version}")
 
-        layout.addWidget(badge)
-        layout.addWidget(title)
-        layout.addWidget(ver_lbl)
+        layout.addWidget(self.badge)
+        layout.addWidget(self.title_lbl)
+        layout.addWidget(self.ver_lbl)
         layout.addStretch(1)
 
         self.update_pill = QPushButton("● Up to date")
         self.update_pill.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update_pill.setToolTip("Click to open Updates in Settings")
         self.update_pill.clicked.connect(self.open_updates_requested.emit)
-        self._style_pill("neutral")
         layout.addWidget(self.update_pill)
 
         self.min_btn = self._caption_button("—", "Minimize")
@@ -60,30 +57,49 @@ class TitleBar(QFrame):
         layout.addWidget(self.max_btn)
         layout.addWidget(self.close_btn)
 
+        self.apply_theme(ThemeMode.LIGHT)
+
     def _caption_button(self, text: str, tooltip: str, is_close: bool = False) -> QPushButton:
         btn = QPushButton(text)
         btn.setFixedSize(42, 36)
         btn.setToolTip(tooltip)
-        hover_bg = "#BA1A1A" if is_close else "#E6EBF2"
-        hover_fg = "#FFFFFF" if is_close else "#1B1B23"
-        btn.setStyleSheet(
-            f"QPushButton {{ border: none; background: transparent; color: #464554; font-size: 12px; }}"
-            f"QPushButton:hover {{ background-color: {hover_bg}; color: {hover_fg}; }}"
-        )
+        btn.setProperty("is_close", is_close)
         return btn
 
+    def apply_theme(self, mode: ThemeMode) -> None:
+        self._theme = mode
+        p = get_palette(mode)
+        self.badge.setStyleSheet(
+            f"background-color: {p['primary']}; color: #FFFFFF; border-radius: 5px;"
+            "font-weight: 700; font-size: 11px;"
+        )
+        self.title_lbl.setStyleSheet(f"font-weight: 700; font-size: 13px; color: {p['text']};")
+        self.ver_lbl.setStyleSheet(f"font-family: Consolas, monospace; font-size: 11px; color: {p['text_muted']};")
+
+        for btn in (self.min_btn, self.max_btn, self.close_btn):
+            is_close = bool(btn.property("is_close"))
+            hover_bg = p["error"] if is_close else p["surface_mid"]
+            hover_fg = "#FFFFFF" if is_close else p["text"]
+            btn.setStyleSheet(
+                f"QPushButton {{ border: none; background: transparent; color: {p['text_muted']}; font-size: 12px; }}"
+                f"QPushButton:hover {{ background-color: {hover_bg}; color: {hover_fg}; }}"
+            )
+        self._style_pill(self._pill_variant)
+
     def _style_pill(self, variant: str) -> None:
+        self._pill_variant = variant
+        p = get_palette(self._theme)
         styles = {
-            "neutral": ("#EDF1F7", "#D0D5E0", "#464554"),
-            "ok": ("#D1FAE5", "#A7F3D0", "#003827"),
-            "update": ("#EEF2FF", "#C7D2FE", "#2A14B4"),
-            "error": ("#FFDAD6", "#F3B8B2", "#93000A"),
+            "neutral": (p["surface_low"], p["border"], p["text_muted"]),
+            "ok": (p["secondary_soft"], p["secondary_soft_border"], p["secondary_text"]),
+            "update": (p["primary_soft"], p["primary_soft_border"], p["primary_text"]),
+            "error": (p["error_soft"], p["error_soft_border"], p["error_text"]),
         }
         bg, border, fg = styles.get(variant, styles["neutral"])
         self.update_pill.setStyleSheet(
             f"QPushButton {{ background-color: {bg}; border: 1px solid {border}; color: {fg};"
             f"border-radius: 10px; padding: 2px 10px; font-size: 11px; font-weight: 600; }}"
-            f"QPushButton:hover {{ border-color: #2A14B4; }}"
+            f"QPushButton:hover {{ border-color: {p['primary']}; }}"
         )
 
     def is_caption_drag_area(self, local_pos: QPoint) -> bool:

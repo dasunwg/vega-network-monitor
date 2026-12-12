@@ -16,16 +16,14 @@ def find_iscc() -> str | None:
     candidates = [
         shutil.which("iscc"),
         shutil.which("ISCC"),
-        r"C:\Program Files\Inno Setup 7\ISCC.exe",
         r"C:\Program Files (x86)\Inno Setup 7\ISCC.exe",
+        r"C:\Program Files\Inno Setup 7\ISCC.exe",
         r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
         r"C:\Program Files\Inno Setup 6\ISCC.exe",
     ]
-
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return str(candidate)
-
+    for c in candidates:
+        if c and Path(c).exists():
+            return str(c)
     return None
 
 

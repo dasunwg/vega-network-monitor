@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from src.core.app_controller import AppController
+from src.system.theme_detector import ThemeMode
+from src.ui.theme import get_palette
 from src.ui.updates import UpdatesSection
 
 
@@ -26,6 +28,8 @@ class SettingsPage(QWidget):
     def __init__(self, controller: AppController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.controller = controller
+        self._muted_labels: list[QLabel] = []
+        self._section_headers: list[QLabel] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -34,14 +38,10 @@ class SettingsPage(QWidget):
         # Header
         header = QHBoxLayout()
         self.nav_toggle_btn = QPushButton("☰")
+        self.nav_toggle_btn.setObjectName("NavToggleButton")
         self.nav_toggle_btn.setFixedSize(30, 28)
         self.nav_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.nav_toggle_btn.setToolTip("Hide navigation menu")
-        self.nav_toggle_btn.setStyleSheet(
-            "QPushButton { background: #FFFFFF; border: 1px solid #D0D5E0; border-radius: 6px; "
-            "color: #1B1B23; font-size: 13px; font-weight: 700; }"
-            "QPushButton:hover { border-color: #2A14B4; background: #EDF1F7; }"
-        )
         self.nav_toggle_btn.clicked.connect(self.nav_toggle_requested.emit)
         header.addWidget(self.nav_toggle_btn)
         header.addSpacing(6)
@@ -49,7 +49,7 @@ class SettingsPage(QWidget):
         h1 = QLabel("Settings")
         h1.setStyleSheet("font-size: 20px; font-weight: 700;")
         sub = QLabel("Windows startup, monitoring preferences, units, and GitHub Releases updates")
-        sub.setStyleSheet("font-size: 12px; color: #464554;")
+        self._muted_labels.append(sub)
         header.addWidget(h1)
         header.addSpacing(8)
         header.addWidget(sub)
@@ -71,10 +71,12 @@ class SettingsPage(QWidget):
         self.updates_section = UpdatesSection(
             installed_version=controller.version,
             auto_check=bool(controller.settings.get("auto_check_updates", True)),
+            update_channel=str(controller.settings.get("update_channel", "stable")),
         )
         self.updates_section.auto_check_toggled.connect(
             lambda val: self._update_setting("auto_check_updates", val)
         )
+        self.updates_section.channel_changed.connect(controller.update_manager.set_channel)
         self.updates_section.check_requested.connect(controller.update_manager.check_for_updates)
         self.updates_section.download_requested.connect(controller.update_manager.start_download)
         self.updates_section.cancel_requested.connect(controller.update_manager.cancel_download)
@@ -88,7 +90,16 @@ class SettingsPage(QWidget):
         cols.addLayout(right_col, 5)
         root.addLayout(cols, 1)
 
+        self.apply_theme(ThemeMode.LIGHT)
         self._load_from_settings()
+
+    def apply_theme(self, mode: ThemeMode) -> None:
+        p = get_palette(mode)
+        for lbl in self._muted_labels:
+            lbl.setStyleSheet(f"font-size: 11px; color: {p['text_muted']};")
+        for hdr in self._section_headers:
+            hdr.setStyleSheet(f"font-size: 13px; font-weight: 600; padding-bottom: 4px; border-bottom: 1px solid {p['border']};")
+        self.updates_section.apply_theme(mode)
 
     def _build_startup_card(self) -> QFrame:
         card = QFrame()
@@ -98,7 +109,7 @@ class SettingsPage(QWidget):
         lay.setSpacing(8)
 
         title = QLabel("Startup & Window Behavior")
-        title.setStyleSheet("font-size: 13px; font-weight: 600; padding-bottom: 4px; border-bottom: 1px solid #D0D5E0;")
+        self._section_headers.append(title)
         lay.addWidget(title)
 
         self.cb_startup = QCheckBox("Launch VEGA when Windows starts")
@@ -133,7 +144,7 @@ class SettingsPage(QWidget):
         lay.setSpacing(10)
 
         title = QLabel("Monitoring, Units & Retention")
-        title.setStyleSheet("font-size: 13px; font-weight: 600; padding-bottom: 4px; border-bottom: 1px solid #D0D5E0;")
+        self._section_headers.append(title)
         lay.addWidget(title)
 
         # Refresh interval
@@ -195,7 +206,7 @@ class SettingsPage(QWidget):
         t = QLabel("Diagnostics & Logs")
         t.setStyleSheet("font-size: 13px; font-weight: 600;")
         s = QLabel("Local engine events and update history")
-        s.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.append(s)
         left.addWidget(t)
         left.addWidget(s)
         lay.addLayout(left, 1)
@@ -215,7 +226,7 @@ class SettingsPage(QWidget):
         t = QLabel("Reset Settings")
         t.setStyleSheet("font-size: 13px; font-weight: 600;")
         self.reset_lbl = QLabel("Restore factory defaults")
-        self.reset_lbl.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.append(self.reset_lbl)
         left.addWidget(t)
         left.addWidget(self.reset_lbl)
         lay.addLayout(left, 1)
@@ -288,6 +299,8 @@ class SettingsPage(QWidget):
     def _on_reset(self) -> None:
         self.controller.settings.reset_defaults()
         self._load_from_settings()
+        self.updates_section.set_channel(str(self.controller.settings.get("update_channel", "stable")))
+        self.controller.update_manager.set_channel("stable", trigger_check=False)
         self.controller.apply_startup_setting()
         self.controller.engine.set_interval_ms(int(self.controller.settings.get("refresh_interval_ms", 1000)))
         self.reset_lbl.setText("Defaults restored")

@@ -8,6 +8,7 @@ from ctypes import wintypes
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import (
+    QSystemTrayIcon,
     QApplication,
     QButtonGroup,
     QFrame,
@@ -22,10 +23,13 @@ from PySide6.QtWidgets import (
 
 from src.core.app_controller import AppController
 from src.core.network_engine import TelemetrySnapshot
+from src.core.update_manager import UpdateState
+from src.system.theme_detector import ThemeMode, WindowsThemeWatcher, detect_windows_app_theme
 from src.system.tray import TrayManager, create_vega_icon
 from src.ui.network_details import NetworkDetailsPage
 from src.ui.overview import OverviewPage, format_uptime
 from src.ui.settings import SettingsPage
+from src.ui.theme import build_app_qss, get_palette
 from src.ui.title_bar import TitleBar
 
 logger = logging.getLogger("vega.ui")
@@ -56,6 +60,8 @@ class MainWindow(QMainWindow):
         self._force_quit = False
         self._win_style_applied = False
         self._telemetry_log_count = 0
+        self._theme_mode = detect_windows_app_theme()
+        self._tray_update_check_pending = False
 
         self.setWindowTitle("VEGA — Network Monitor")
         self.setWindowIcon(create_vega_icon())
@@ -106,15 +112,40 @@ class MainWindow(QMainWindow):
         controller.details_service.public_ip_updated.connect(self.details_page.set_public_ip)
         controller.update_manager.status_changed.connect(self._on_update_status)
 
-        self.tray_manager = TrayManager(self)
+        self.tray_manager = TrayManager(self, initial_theme=self._theme_mode)
         self.tray_manager.show_requested.connect(self._restore_from_tray)
+        self.tray_manager.check_updates_requested.connect(self._on_tray_check_updates)
         self.tray_manager.exit_requested.connect(self._exit_app)
+
+        self.theme_watcher = WindowsThemeWatcher(initial_theme=self._theme_mode, parent=self)
+        self.theme_watcher.theme_changed.connect(self.apply_theme)
+        self.apply_theme(self._theme_mode)
 
         self._apply_display_preferences()
         self.set_sidebar_visible(bool(controller.settings.get("sidebar_visible", True)), persist=False)
         default_page = str(controller.settings.get("default_page", "overview"))
         page_index = {"overview": 0, "network_details": 1, "settings": 2}.get(default_page, 0)
         self._switch_page(page_index)
+
+    def apply_theme(self, mode: ThemeMode) -> None:
+        self._theme_mode = mode
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(build_app_qss(mode))
+        p = get_palette(mode)
+        self.eng_lbl.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {p['secondary']};")
+        self.sidebar_interval.setStyleSheet(
+            f"font-family: Consolas, monospace; font-size: 11px; color: {p['text_muted']};"
+        )
+        self.sidebar_adapter.setStyleSheet(f"font-size: 11px; color: {p['text_muted']};")
+        self.sidebar_uptime.setStyleSheet(
+            f"font-family: Consolas, monospace; font-size: 11px; color: {p['text']};"
+        )
+        self.title_bar.apply_theme(mode)
+        self.overview_page.apply_theme(mode)
+        self.details_page.apply_theme(mode)
+        self.settings_page.apply_theme(mode)
+        self.tray_manager.apply_theme(mode)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -216,19 +247,15 @@ class MainWindow(QMainWindow):
         s_lay.setSpacing(4)
 
         top = QHBoxLayout()
-        eng_lbl = QLabel("● Engine Active")
-        eng_lbl.setStyleSheet("font-size: 11px; font-weight: 600; color: #006C4E;")
+        self.eng_lbl = QLabel("● Engine Active")
         self.sidebar_interval = QLabel("1.0s")
-        self.sidebar_interval.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #464554;")
-        top.addWidget(eng_lbl)
+        top.addWidget(self.eng_lbl)
         top.addStretch(1)
         top.addWidget(self.sidebar_interval)
         s_lay.addLayout(top)
 
         self.sidebar_adapter = QLabel("Detecting...")
-        self.sidebar_adapter.setStyleSheet("font-size: 11px; color: #464554;")
         self.sidebar_uptime = QLabel("Uptime: 00d 00h 00m")
-        self.sidebar_uptime.setStyleSheet("font-family: Consolas, monospace; font-size: 11px; color: #1B1B23;")
         s_lay.addWidget(self.sidebar_adapter)
         s_lay.addWidget(self.sidebar_uptime)
 
@@ -281,23 +308,74 @@ class MainWindow(QMainWindow):
         self.sidebar_adapter.setText(snap.adapter_name)
         self.sidebar_uptime.setText(f"Uptime: {format_uptime(snap.uptime_seconds)[:11]}")
 
+    def _on_tray_check_updates(self) -> None:
+        curr_state = self.controller.update_manager.current_snapshot().state
+        if curr_state in (
+            UpdateState.CHECKING,
+            UpdateState.DOWNLOADING,
+            UpdateState.VERIFYING,
+            UpdateState.INSTALLING,
+        ):
+            self.tray_manager.show_notification(
+                "VEGA Updates",
+                "An update check or download is already in progress.",
+            )
+            return
+        self._tray_update_check_pending = True
+        self.controller.update_manager.check_for_updates()
+
     def _on_update_status(self, snap) -> None:
         self.title_bar.set_update_status(snap)
         self.settings_page.updates_section.apply_snapshot(snap)
+        self.tray_manager.set_update_checking(snap.state == UpdateState.CHECKING)
+
+        if self._tray_update_check_pending and snap.state in (
+            UpdateState.UPDATE_AVAILABLE,
+            UpdateState.UP_TO_DATE,
+            UpdateState.FAILED,
+        ):
+            self._tray_update_check_pending = False
+            if snap.state == UpdateState.UPDATE_AVAILABLE:
+                self.tray_manager.show_notification(
+                    "VEGA Update Available",
+                    f"VEGA v{snap.latest_version} is available. Open VEGA to update.",
+                    QSystemTrayIcon.MessageIcon.Information,
+                )
+            elif snap.state == UpdateState.UP_TO_DATE:
+                self.tray_manager.show_notification(
+                    "VEGA is Up to Date",
+                    f"You are running the latest version (v{snap.installed_version}).",
+                    QSystemTrayIcon.MessageIcon.Information,
+                )
+            else:
+                self.tray_manager.show_notification(
+                    "Update Check Failed",
+                    snap.message or "Unable to check for updates.",
+                    QSystemTrayIcon.MessageIcon.Warning,
+                )
 
     def restore_from_external_launch(self) -> None:
         self._restore_from_tray()
-        self.raise_()
 
     def _restore_from_tray(self) -> None:
-        self.showNormal()
+        if self.isMinimized():
+            self.setWindowState(
+                (self.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive
+            )
+        if self.isMaximized():
+            self.showMaximized()
+        else:
+            self.show()
+        self.raise_()
         self.activateWindow()
 
     def cleanup_on_quit(self) -> None:
+        self.theme_watcher.stop()
         self.tray_manager.hide()
 
     def _exit_app(self) -> None:
         self._force_quit = True
+        self.theme_watcher.stop()
         self.tray_manager.hide()
         self.controller.shutdown()
         QApplication.quit()
@@ -307,6 +385,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             self.hide()
             return
+        self.theme_watcher.stop()
         self.tray_manager.hide()
         self.controller.shutdown()
         event.accept()

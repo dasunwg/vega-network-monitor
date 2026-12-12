@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from src.core.network_details import UNAVAILABLE, AdapterInfo
+from src.system.theme_detector import ThemeMode
+from src.ui.theme import get_palette
 
 
 class NetworkDetailsPage(QWidget):
@@ -27,6 +29,9 @@ class NetworkDetailsPage(QWidget):
         self._adapters: list[AdapterInfo] = []
         self._selected_adapter_name: str | None = None
         self._public_ip = "Checking..."
+        self._muted_labels: list[QLabel] = []
+        self._section_headers: list[QLabel] = []
+        self._copy_buttons: list[QPushButton] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
@@ -35,14 +40,10 @@ class NetworkDetailsPage(QWidget):
         # Header
         header = QHBoxLayout()
         self.nav_toggle_btn = QPushButton("☰")
+        self.nav_toggle_btn.setObjectName("NavToggleButton")
         self.nav_toggle_btn.setFixedSize(30, 28)
         self.nav_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.nav_toggle_btn.setToolTip("Hide navigation menu")
-        self.nav_toggle_btn.setStyleSheet(
-            "QPushButton { background: #FFFFFF; border: 1px solid #D0D5E0; border-radius: 6px; "
-            "color: #1B1B23; font-size: 13px; font-weight: 700; }"
-            "QPushButton:hover { border-color: #2A14B4; background: #EDF1F7; }"
-        )
         self.nav_toggle_btn.clicked.connect(self.nav_toggle_requested.emit)
         header.addWidget(self.nav_toggle_btn)
         header.addSpacing(6)
@@ -50,7 +51,7 @@ class NetworkDetailsPage(QWidget):
         h1 = QLabel("Network Details")
         h1.setStyleSheet("font-size: 20px; font-weight: 700;")
         sub = QLabel("Click any adapter row below to inspect its configuration")
-        sub.setStyleSheet("font-size: 12px; color: #464554;")
+        self._muted_labels.append(sub)
         header.addWidget(h1)
         header.addSpacing(8)
         header.addWidget(sub)
@@ -71,19 +72,13 @@ class NetworkDetailsPage(QWidget):
         self.banner_name = QLabel("Detecting adapters...")
         self.banner_name.setStyleSheet("font-size: 15px; font-weight: 700;")
         self.banner_type = QLabel("—")
-        self.banner_type.setStyleSheet(
-            "background-color: #E6EBF2; color: #464554; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600;"
-        )
         self.banner_active = QLabel("Active Internet")
-        self.banner_active.setStyleSheet(
-            "background-color: #D1FAE5; color: #003827; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600;"
-        )
         b_title_row.addWidget(self.banner_name)
         b_title_row.addWidget(self.banner_type)
         b_title_row.addWidget(self.banner_active)
         b_title_row.addStretch(1)
         self.banner_desc = QLabel("—")
-        self.banner_desc.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.append(self.banner_desc)
         b_left.addLayout(b_title_row)
         b_left.addWidget(self.banner_desc)
 
@@ -102,7 +97,7 @@ class NetworkDetailsPage(QWidget):
         l_lay.setContentsMargins(14, 10, 14, 10)
         l_lay.setSpacing(4)
         l_hdr = QLabel("Addressing & Hardware")
-        l_hdr.setStyleSheet("font-size: 13px; font-weight: 600; padding-bottom: 4px; border-bottom: 1px solid #D0D5E0;")
+        self._section_headers.append(l_hdr)
         l_lay.addWidget(l_hdr)
         self.prop_ipv4 = self._spec_row(l_lay, "Local IPv4", copyable=True)
         self.prop_ipv6 = self._spec_row(l_lay, "Local IPv6", copyable=True)
@@ -116,7 +111,7 @@ class NetworkDetailsPage(QWidget):
         r_lay.setContentsMargins(14, 10, 14, 10)
         r_lay.setSpacing(4)
         r_hdr = QLabel("Gateway, DNS & Link")
-        r_hdr.setStyleSheet("font-size: 13px; font-weight: 600; padding-bottom: 4px; border-bottom: 1px solid #D0D5E0;")
+        self._section_headers.append(r_hdr)
         r_lay.addWidget(r_hdr)
         self.prop_gw = self._spec_row(r_lay, "Default gateway")
         self.prop_dns1 = self._spec_row(r_lay, "Primary DNS")
@@ -140,7 +135,7 @@ class NetworkDetailsPage(QWidget):
         t_title = QLabel("Available Network Adapters")
         t_title.setStyleSheet("font-size: 13px; font-weight: 600;")
         self.adapter_count = QLabel("0 adapters")
-        self.adapter_count.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.append(self.adapter_count)
         t_hdr.addWidget(t_title)
         t_hdr.addStretch(1)
         t_hdr.addWidget(self.adapter_count)
@@ -161,10 +156,30 @@ class NetworkDetailsPage(QWidget):
         t_lay.addWidget(self.table, 1)
         root.addWidget(table_card, 1)
 
+        self.apply_theme(ThemeMode.LIGHT)
+
+    def apply_theme(self, mode: ThemeMode) -> None:
+        p = get_palette(mode)
+        for lbl in self._muted_labels:
+            lbl.setStyleSheet(f"font-size: 11px; color: {p['text_muted']};")
+        for hdr in self._section_headers:
+            hdr.setStyleSheet(f"font-size: 13px; font-weight: 600; padding-bottom: 4px; border-bottom: 1px solid {p['border']};")
+        for btn in self._copy_buttons:
+            btn.setStyleSheet(
+                f"QPushButton {{ border: none; background: transparent; color: {p['primary']}; font-size: 10px; font-weight: 600; padding: 0 4px; }}"
+                "QPushButton:hover { text-decoration: underline; }"
+            )
+        self.banner_type.setStyleSheet(
+            f"background-color: {p['surface_mid']}; color: {p['text_muted']}; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600;"
+        )
+        self.banner_active.setStyleSheet(
+            f"background-color: {p['secondary_soft']}; color: {p['secondary_text']}; border-radius: 5px; padding: 2px 8px; font-size: 11px; font-weight: 600;"
+        )
+
     def _banner_stat(self, parent_layout: QHBoxLayout, label: str, val: str) -> QLabel:
         box = QVBoxLayout()
         k = QLabel(label)
-        k.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.append(k)
         v = QLabel(val)
         v.setStyleSheet("font-family: Consolas, monospace; font-size: 12px; font-weight: 600;")
         box.addWidget(k)
@@ -176,7 +191,7 @@ class NetworkDetailsPage(QWidget):
     def _spec_row(self, parent_layout: QVBoxLayout, label: str, copyable: bool = False) -> QLabel:
         row = QHBoxLayout()
         k = QLabel(label)
-        k.setStyleSheet("font-size: 11px; color: #464554;")
+        self._muted_labels.append(k)
         v = QLabel(UNAVAILABLE)
         v.setStyleSheet("font-family: Consolas, monospace; font-size: 12px;")
         row.addWidget(k)
@@ -185,11 +200,8 @@ class NetworkDetailsPage(QWidget):
         if copyable:
             btn = QPushButton("Copy")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet(
-                "QPushButton { border: none; background: transparent; color: #2A14B4; font-size: 10px; font-weight: 600; padding: 0 4px; }"
-                "QPushButton:hover { text-decoration: underline; }"
-            )
             btn.clicked.connect(lambda: QApplication.clipboard().setText(v.text()))
+            self._copy_buttons.append(btn)
             row.addWidget(btn)
         parent_layout.addLayout(row)
         return v
