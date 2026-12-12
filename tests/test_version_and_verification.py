@@ -27,8 +27,10 @@ def _sign_manifest(private_key: Ed25519PrivateKey, payload: dict) -> str:
 
 
 def test_semver_comparison_prevents_downgrades() -> None:
+    assert is_newer_version("1.0.5", "1.1.0") is True
+    assert is_newer_version("1.1.0", "1.0.5") is False
     assert is_newer_version("1.9.0", "1.10.0") is True
-    assert is_newer_version("1.0.5", "1.0.5") is False
+    assert is_newer_version("1.1.0", "1.1.0") is False
     assert is_newer_version("1.1.0", "1.0.9") is False
     assert is_newer_version("1.0.0", "v1.2.0") is True
 

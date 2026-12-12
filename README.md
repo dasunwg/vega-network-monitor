@@ -1,12 +1,12 @@
-# VEGA — Network Monitor (V1.0)
+# VEGA — Network Monitor (v1.1.0)
 
 Native Windows network-monitoring application built with Python, PySide6, PyQtGraph, and `psutil`.
 
 ## Features
-- **Overview**: Real-time download/upload speeds (`Mbps` & `MB/s`), 60-second live PyQtGraph bandwidth chart, session & cumulative transfer totals, active adapter summary, and disconnect-safe counter handling.
+- **Overview**: Real-time download/upload speeds (`Kbps`/`Mbps` & `MB/s`), 60-second live PyQtGraph bandwidth chart, session & cumulative transfer totals, active adapter summary, and disconnect-safe counter handling.
 - **Network Details**: Full adapter enumeration, clickable adapter inspector, IPv4/IPv6, subnet/prefix length, MAC, gateway, DNS, DHCP status, and rate-limited HTTPS Public IP lookup.
 - **Settings**: Windows startup integration, minimize-to-tray, refresh interval, unit preferences, SQLite history retention, local diagnostics/logs, and factory reset.
-- **GitHub Releases Updater**: Independent background update manager with semantic versioning (`packaging.version`), streaming HTTPS downloads, SHA-256 + Ed25519 manifest verification, and Inno Setup installer handoff.
+- **GitHub Releases Updater**: Independent background update manager with semantic versioning (`packaging.version`), streaming HTTPS downloads, SHA-256 + file-size + Ed25519 manifest verification, and Inno Setup installer handoff.
 
 ## Running Locally
 ```bash

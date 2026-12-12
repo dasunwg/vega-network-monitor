@@ -53,6 +53,9 @@ class SettingsManager:
                 if isinstance(loaded, dict):
                     merged = copy.deepcopy(DEFAULT_SETTINGS)
                     merged.update(loaded)
+                    # Migrate legacy placeholder from pre-release configs while preserving custom overrides
+                    if merged.get("github_owner") in (None, "", "USERNAME"):
+                        merged["github_owner"] = DEFAULT_SETTINGS["github_owner"]
                     self._settings = merged
             except (OSError, json.JSONDecodeError) as exc:
                 logger.warning(

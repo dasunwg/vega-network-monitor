@@ -50,7 +50,11 @@ class DownloadService:
         try:
             with requests.get(url, stream=True, timeout=self.timeout) as resp:
                 resp.raise_for_status()
-                total_bytes = int(resp.headers.get("Content-Length") or 0)
+                raw_len = resp.headers.get("Content-Length")
+                try:
+                    total_bytes = max(0, int(raw_len)) if raw_len is not None else 0
+                except (TypeError, ValueError):
+                    total_bytes = 0
 
                 if total_bytes > 0:
                     free_bytes = shutil.disk_usage(destination.parent).free
@@ -87,9 +91,17 @@ class DownloadService:
                             )
                             last_emit = now
 
+                if downloaded == 0:
+                    raise DownloadError("Downloaded file is empty.")
+                if total_bytes > 0 and downloaded != total_bytes:
+                    raise DownloadError(f"Incomplete download: received {downloaded} of {total_bytes} bytes.")
+
             part_path.replace(destination)
             return destination
         except DownloadCancelled:
+            part_path.unlink(missing_ok=True)
+            raise
+        except DownloadError:
             part_path.unlink(missing_ok=True)
             raise
         except requests.RequestException as exc:

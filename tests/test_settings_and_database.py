@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from src.storage.database import DatabaseManager
@@ -11,6 +12,7 @@ def test_settings_persistence_and_reset(tmp_path: Path) -> None:
     mgr = SettingsManager(path)
     assert mgr.get("speed_unit") == DEFAULT_SETTINGS["speed_unit"]
     assert mgr.get("sidebar_visible") is True
+    assert mgr.get("github_owner") == "dasunwg"
 
     mgr.set("speed_unit", "MB/s")
     mgr.set("sidebar_visible", False)
@@ -21,6 +23,14 @@ def test_settings_persistence_and_reset(tmp_path: Path) -> None:
     reloaded.reset_defaults()
     assert reloaded.get("speed_unit") == DEFAULT_SETTINGS["speed_unit"]
     assert reloaded.get("sidebar_visible") is True
+
+
+def test_settings_migrates_legacy_github_owner_placeholder(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"github_owner": "USERNAME", "speed_unit": "MB/s"}), encoding="utf-8")
+    mgr = SettingsManager(path)
+    assert mgr.get("github_owner") == "dasunwg"
+    assert mgr.get("speed_unit") == "MB/s"
 
 
 def test_database_persists_totals_and_update_history(tmp_path: Path) -> None:

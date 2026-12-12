@@ -10,7 +10,7 @@ from src.services.verification_service import VerificationService
 
 
 def test_authenticode_uses_create_no_window_on_win32(tmp_path: Path) -> None:
-    fake_exe = tmp_path / "Vega-Setup-1.0.5.exe"
+    fake_exe = tmp_path / "Vega-Setup-1.1.0.exe"
     fake_exe.write_bytes(b"mz")
     mock_res = MagicMock(stdout="True\n")
 

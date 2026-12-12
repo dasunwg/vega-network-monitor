@@ -66,7 +66,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="VEGA release manifest signing utility")
     parser.add_argument("--generate-keys", type=Path, help="Generate Ed25519 keypair in directory")
     parser.add_argument("--installer", type=Path, help="Path to Vega-Setup-{version}.exe")
-    parser.add_argument("--version", type=str, help="Release semantic version (e.g. 1.0.5)")
+    parser.add_argument("--version", type=str, help="Release semantic version (e.g. 1.1.0)")
     parser.add_argument("--private-key-file", type=Path, help="Path to base64 Ed25519 private key")
     parser.add_argument("--out", type=Path, default=Path("dist/release/manifest.json"))
     args = parser.parse_args()

@@ -23,8 +23,8 @@ def load_installed_version() -> str:
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
     version_file = base / "version.txt"
     if version_file.exists():
-        return version_file.read_text(encoding="utf-8").strip() or "1.0.5"
-    return "1.0.5"
+        return version_file.read_text(encoding="utf-8").strip() or "1.1.0"
+    return "1.1.0"
 
 
 def configure_logging() -> Path:
@@ -152,6 +152,13 @@ class AppController(QObject):
         set_windows_startup(enabled, minimized)
 
     def install_verified_update(self, installer_path: Path) -> None:
+        if not installer_path or not installer_path.exists():
+            self.update_manager._state = UpdateState.FAILED
+            self.update_manager.status_changed.emit(
+                self.update_manager.current_snapshot("Verified installer file is missing.")
+            )
+            return
+
         snap = self.update_manager.current_snapshot()
         if snap.latest_version:
             self.settings.set("pending_update_version", snap.latest_version)
@@ -160,6 +167,12 @@ class AppController(QObject):
         self.shutdown()
         if launch_verified_installer(installer_path):
             QApplication.quit()
+        else:
+            self.settings.set("pending_update_version", None)
+            self.update_manager._state = UpdateState.FAILED
+            self.update_manager.status_changed.emit(
+                self.update_manager.current_snapshot("Failed to launch the verified installer.")
+            )
 
     def shutdown(self) -> None:
         self._details_timer.stop()

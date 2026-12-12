@@ -105,7 +105,7 @@ class UpdateManager(QObject):
         )
 
     def check_for_updates(self) -> None:
-        if self._state in (UpdateState.CHECKING, UpdateState.DOWNLOADING, UpdateState.VERIFYING):
+        if self._state in (UpdateState.CHECKING, UpdateState.DOWNLOADING, UpdateState.VERIFYING, UpdateState.INSTALLING):
             return
         self._state = UpdateState.CHECKING
         self.status_changed.emit(self.current_snapshot("Checking GitHub Releases..."))
@@ -136,8 +136,16 @@ class UpdateManager(QObject):
             self._logger.warning("Update check failed: %s", msg)
             self.db.log_update_event(self.installed_version, None, "check_failed", msg)
             self.status_changed.emit(self.current_snapshot(msg))
+        except Exception as exc:
+            self._state = UpdateState.FAILED
+            msg = f"Unexpected error checking for updates: {exc}"
+            self._logger.exception("Unexpected error during update check")
+            self.db.log_update_event(self.installed_version, None, "check_failed", msg)
+            self.status_changed.emit(self.current_snapshot(msg))
 
     def start_download(self) -> None:
+        if self._state in (UpdateState.DOWNLOADING, UpdateState.VERIFYING, UpdateState.INSTALLING):
+            return
         if not self._current_release:
             return
         installer_asset = self._current_release.find_installer_asset()
@@ -180,6 +188,7 @@ class UpdateManager(QObject):
             )
             if not result.valid:
                 installer_dest.unlink(missing_ok=True)
+                manifest_dest.unlink(missing_ok=True)
                 self._state = UpdateState.FAILED
                 self.db.log_update_event(self.installed_version, self._current_release.version, "verification_failed", result.message)
                 self.status_changed.emit(self.current_snapshot(result.message))
@@ -190,9 +199,21 @@ class UpdateManager(QObject):
             self.db.log_update_event(self.installed_version, self._current_release.version, "ready_to_install", result.message)
             self.status_changed.emit(self.current_snapshot("Verified and ready to install."))
         except DownloadCancelled:
+            installer_dest.unlink(missing_ok=True)
+            manifest_dest.unlink(missing_ok=True)
             self._state = UpdateState.UPDATE_AVAILABLE
             self.status_changed.emit(self.current_snapshot("Download cancelled."))
         except DownloadError as exc:
+            installer_dest.unlink(missing_ok=True)
+            manifest_dest.unlink(missing_ok=True)
             self._state = UpdateState.FAILED
             self.db.log_update_event(self.installed_version, self._current_release.version, "download_failed", str(exc))
             self.status_changed.emit(self.current_snapshot(str(exc)))
+        except Exception as exc:
+            installer_dest.unlink(missing_ok=True)
+            manifest_dest.unlink(missing_ok=True)
+            self._state = UpdateState.FAILED
+            msg = f"Unexpected error during update: {exc}"
+            self._logger.exception("Unexpected error during update download/verification")
+            self.db.log_update_event(self.installed_version, self._current_release.version, "update_failed", msg)
+            self.status_changed.emit(self.current_snapshot(msg))

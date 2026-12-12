@@ -84,3 +84,39 @@ def test_download_service_cancellation(tmp_path: Path) -> None:
             assert False, "Expected DownloadCancelled"
         except DownloadCancelled:
             assert not (tmp_path / "file.exe").exists()
+
+
+def test_download_service_rejects_incomplete_or_empty_download(tmp_path: Path) -> None:
+    svc = DownloadService(chunk_size=4)
+
+    # Truncated stream (Content-Length 12, only 4 bytes received)
+    mock_truncated = MagicMock()
+    mock_truncated.__enter__.return_value = mock_truncated
+    mock_truncated.__exit__.return_value = False
+    mock_truncated.headers = {"Content-Length": "12"}
+    mock_truncated.iter_content.return_value = [b"abcd"]
+
+    dest = tmp_path / "Vega-Setup-1.1.0.exe"
+    with patch("src.services.download_service.requests.get", return_value=mock_truncated):
+        try:
+            svc.download_file("https://example.com/Vega-Setup-1.1.0.exe", dest)
+            assert False, "Expected DownloadError for truncated download"
+        except DownloadError as exc:
+            assert "incomplete" in str(exc).lower()
+            assert not dest.exists()
+            assert not dest.with_suffix(dest.suffix + ".part").exists()
+
+    # Empty stream
+    mock_empty = MagicMock()
+    mock_empty.__enter__.return_value = mock_empty
+    mock_empty.__exit__.return_value = False
+    mock_empty.headers = {}
+    mock_empty.iter_content.return_value = []
+
+    with patch("src.services.download_service.requests.get", return_value=mock_empty):
+        try:
+            svc.download_file("https://example.com/Vega-Setup-1.1.0.exe", dest)
+            assert False, "Expected DownloadError for empty download"
+        except DownloadError as exc:
+            assert "empty" in str(exc).lower()
+            assert not dest.exists()

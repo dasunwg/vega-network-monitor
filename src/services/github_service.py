@@ -67,7 +67,7 @@ class GitHubService:
     def fetch_latest_stable_release(self) -> GitHubRelease:
         headers = {
             "Accept": "application/vnd.github+json",
-            "User-Agent": "VEGA-Network-Monitor/1.0",
+            "User-Agent": "VEGA-Network-Monitor/1.1.0",
         }
         try:
             resp = requests.get(self.latest_release_url, headers=headers, timeout=self.timeout)
@@ -86,6 +86,9 @@ class GitHubService:
         except ValueError as exc:
             raise GitHubServiceError("Invalid JSON received from GitHub Releases API.") from exc
 
+        if not isinstance(data, dict):
+            raise GitHubServiceError("Unexpected response format from GitHub Releases API.")
+
         draft = bool(data.get("draft", False))
         prerelease = bool(data.get("prerelease", False))
         if draft or prerelease:
@@ -96,15 +99,16 @@ class GitHubService:
         if not version_str:
             raise GitHubServiceError("Release tag is missing a valid version.")
 
+        raw_assets = data.get("assets") or []
         assets = [
             ReleaseAsset(
                 name=str(a.get("name", "")),
                 download_url=str(a.get("browser_download_url", "")),
-                size=int(a.get("size", 0)),
+                size=int(a.get("size") or 0),
                 content_type=str(a.get("content_type", "")),
             )
-            for a in data.get("assets", [])
-            if a.get("browser_download_url")
+            for a in raw_assets
+            if isinstance(a, dict) and a.get("browser_download_url")
         ]
 
         return GitHubRelease(
