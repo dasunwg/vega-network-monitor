@@ -16,12 +16,16 @@ def find_iscc() -> str | None:
     candidates = [
         shutil.which("iscc"),
         shutil.which("ISCC"),
+        r"C:\Program Files\Inno Setup 7\ISCC.exe",
+        r"C:\Program Files (x86)\Inno Setup 7\ISCC.exe",
         r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
         r"C:\Program Files\Inno Setup 6\ISCC.exe",
     ]
-    for c in candidates:
-        if c and Path(c).exists():
-            return str(c)
+
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return str(candidate)
+
     return None
 
 
@@ -39,7 +43,7 @@ def main() -> int:
     # 2. Inno Setup installer -> dist/release/Vega-Setup-{version}.exe
     iscc = find_iscc()
     if not iscc:
-        raise RuntimeError("Inno Setup (ISCC.exe) not found. Install Inno Setup 6 and retry.")
+        raise RuntimeError("Inno Setup (ISCC.exe) not found. Install Inno Setup 6 or 7 and retry.")
 
     subprocess.run(
         [iscc, f"/DMyAppVersion={version}", str(ROOT / "installer" / "vega.iss")],

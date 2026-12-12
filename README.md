@@ -15,7 +15,7 @@ python -m src.main
 ```
 
 ## Packaging for Windows Production Distribution
-1. Install build dependencies and Inno Setup 6:
+1. Install build dependencies and Inno Setup 6 or 7:
    ```bash
    pip install -r requirements-build.txt
    ```
