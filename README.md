@@ -1,0 +1,33 @@
+# VEGA — Network Monitor (V1.0)
+
+Native Windows network-monitoring application built with Python, PySide6, PyQtGraph, and `psutil`.
+
+## Features
+- **Overview**: Real-time download/upload speeds (`Mbps` & `MB/s`), 60-second live PyQtGraph bandwidth chart, session & cumulative transfer totals, active adapter summary, and disconnect-safe counter handling.
+- **Network Details**: Full adapter enumeration, clickable adapter inspector, IPv4/IPv6, subnet/prefix length, MAC, gateway, DNS, DHCP status, and rate-limited HTTPS Public IP lookup.
+- **Settings**: Windows startup integration, minimize-to-tray, refresh interval, unit preferences, SQLite history retention, local diagnostics/logs, and factory reset.
+- **GitHub Releases Updater**: Independent background update manager with semantic versioning (`packaging.version`), streaming HTTPS downloads, SHA-256 + Ed25519 manifest verification, and Inno Setup installer handoff.
+
+## Running Locally
+```bash
+pip install -r requirements.txt
+python -m src.main
+```
+
+## Packaging for Windows Production Distribution
+1. Install build dependencies and Inno Setup 6:
+   ```bash
+   pip install -r requirements-build.txt
+   ```
+2. Generate an Ed25519 signing keypair once (keep the private key outside the repository) and embed the public key in `src/services/verification_service.py`:
+   ```bash
+   python scripts/sign_manifest.py --generate-keys ../vega-keys
+   ```
+3. Build the standalone PyInstaller bundle, `dist/release/Vega-Setup-{version}.exe`, and signed `manifest.json`:
+   ```powershell
+   $env:VEGA_PRIVATE_KEY_FILE = "..\vega-keys\vega_release_private.key"
+   python scripts/build_release.py
+   ```
+4. Upload `Vega-Setup-{version}.exe` and `manifest.json` to the matching GitHub Release tag (`v{version}`).
+
+User settings (`settings.json`), SQLite history (`vega.db`), and logs are stored in `%LOCALAPPDATA%\VEGA\` outside the installation directory so updates preserve all user data.
