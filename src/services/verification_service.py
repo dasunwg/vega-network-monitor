@@ -27,7 +27,7 @@ class VerificationResult:
 
 
 class VerificationService:
-    """Verifies installer SHA-256, signed release manifest, and Windows Authenticode."""
+    """Verifies installer SHA-256, file size, signed release manifest, and Windows Authenticode."""
 
     def __init__(self, public_key_b64: str = TRUSTED_PUBLIC_KEY_B64) -> None:
         self.public_key_b64 = public_key_b64
@@ -55,11 +55,12 @@ class VerificationService:
         if sys.platform != "win32":
             return None
         try:
+            safe_path = str(file_path).replace("'", "''")
             cmd = [
                 "powershell",
                 "-NoProfile",
                 "-Command",
-                f"(Get-AuthenticodeSignature '{str(file_path)}').Status -eq 'Valid'",
+                f"(Get-AuthenticodeSignature '{safe_path}').Status -eq 'Valid'",
             ]
             creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
             res = subprocess.run(
@@ -87,21 +88,56 @@ class VerificationService:
 
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             return VerificationResult(False, "", False, None, f"Invalid release manifest: {exc}")
 
-        payload_str = json.dumps(manifest.get("payload", {}), sort_keys=True, separators=(",", ":"))
-        sig_b64 = str(manifest.get("signature", ""))
-        sig_ok = self.verify_manifest_signature(payload_str.encode("utf-8"), sig_b64)
+        if not isinstance(manifest, dict):
+            return VerificationResult(False, "", False, None, "Malformed release manifest: root must be a JSON object.")
+
+        payload = manifest.get("payload")
+        if not isinstance(payload, dict):
+            return VerificationResult(False, "", False, None, "Malformed release manifest: payload must be a JSON object.")
+
+        sig_raw = manifest.get("signature")
+        if not isinstance(sig_raw, str) or not sig_raw.strip():
+            return VerificationResult(False, "", False, None, "Manifest digital signature verification failed.")
+
+        try:
+            payload_str = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        except (TypeError, ValueError) as exc:
+            return VerificationResult(False, "", False, None, f"Malformed release manifest payload: {exc}")
+
+        sig_ok = self.verify_manifest_signature(payload_str.encode("utf-8"), sig_raw)
         if not sig_ok:
             return VerificationResult(False, "", False, None, "Manifest digital signature verification failed.")
 
-        payload = manifest.get("payload", {})
         if str(payload.get("version", "")).lstrip("vV") != expected_version.lstrip("vV"):
             return VerificationResult(False, "", True, None, "Manifest version mismatch.")
 
+        declared_size = payload.get("size")
+        if not isinstance(declared_size, int) or isinstance(declared_size, bool) or declared_size <= 0:
+            return VerificationResult(False, "", True, None, "Manifest is missing a valid positive installer size.")
+
+        try:
+            actual_size = installer_path.stat().st_size
+        except OSError as exc:
+            return VerificationResult(False, "", True, None, f"Unable to read installer file size: {exc}")
+
+        if actual_size != declared_size:
+            return VerificationResult(
+                False,
+                "",
+                True,
+                None,
+                f"Installer size mismatch (expected {declared_size} bytes, got {actual_size} bytes). Installer rejected.",
+            )
+
         expected_sha256 = str(payload.get("sha256", "")).lower().strip()
-        actual_sha256 = self.compute_sha256(installer_path)
+        try:
+            actual_sha256 = self.compute_sha256(installer_path)
+        except OSError as exc:
+            return VerificationResult(False, "", True, None, f"Unable to read installer for SHA-256 verification: {exc}")
+
         if not expected_sha256 or actual_sha256 != expected_sha256:
             return VerificationResult(
                 False,
