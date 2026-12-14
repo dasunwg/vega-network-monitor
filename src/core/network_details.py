@@ -314,13 +314,31 @@ class NetworkDetailsService(QObject):
         super().__init__(parent)
         self._pool = QThreadPool.globalInstance()
         self._signals = _RunnableSignals(self)
-        self._signals.adapters_ready.connect(self.adapters_updated)
+        self._signals.adapters_ready.connect(self._on_adapters_result)
         self._signals.public_ip_ready.connect(self._on_ip_result)
         self._last_public_ip_fetch = 0.0
+        self._last_adapters_fetch = 0.0
+        self._adapters_in_flight = False
+        self._cached_adapters: list[AdapterInfo] = []
         self._cached_public_ip = "Checking..."
 
-    def refresh_adapters(self) -> None:
+    def cached_adapters(self) -> list[AdapterInfo]:
+        return list(self._cached_adapters)
+
+    def refresh_adapters(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if self._adapters_in_flight:
+            return
+        if not force and self._cached_adapters and (now - self._last_adapters_fetch) < 5.0:
+            return
+        self._adapters_in_flight = True
+        self._last_adapters_fetch = now
         self._pool.start(_AdaptersRunnable(self._signals))
+
+    def _on_adapters_result(self, adapters: list[AdapterInfo]) -> None:
+        self._adapters_in_flight = False
+        self._cached_adapters = list(adapters)
+        self.adapters_updated.emit(adapters)
 
     def refresh_public_ip(self, force: bool = False) -> None:
         now = time.monotonic()

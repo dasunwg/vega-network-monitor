@@ -1,4 +1,4 @@
-# VEGA — Network Monitor (v1.1.1)
+# VEGA — Network Monitor (v2.0.0)
 
 Native Windows network-monitoring application built with Python, PySide6, PyQtGraph, and `psutil`.
 
@@ -32,3 +32,9 @@ python -m src.main
 4. Upload `Vega-Setup-{version}.exe` and `manifest.json` to the matching GitHub Release tag (`v{version}`).
 
 User settings (`settings.json`), SQLite history (`vega.db`), and logs are stored in `%LOCALAPPDATA%\VEGA\` outside the installation directory so updates preserve all user data.
+
+## What's New in v2.0.0
+- **Performance & Lightweight Tray**: Cached adapter selection, gated UI/chart redraws when hidden or on background tabs, single-transaction SQLite WAL persistence, and gated adapter-detail polling.
+- **Startup Loading Screen**: Theme-aware VEGA splash screen showing genuine initialization stages (automatically skipped when starting minimized).
+- **Processes Tab & Safe End Task**: Categorized process list (Foreground, Background, Windows, Other), Windows `iphlpapi` TCP EStats per-process attribution (honestly reporting `Unavailable` when restricted), and protected End Task with confirmation and PID-reuse validation.
+- **Advanced Network Monitoring**: Multi-range speed history (`1m`, `5m`, `15m`, `1h`), non-blocking ping/latency monitoring, 2-strike internet outage detection, on-demand network diagnostics, multi-adapter live speeds/selection, connection history events, and CSV export.

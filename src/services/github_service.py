@@ -86,7 +86,7 @@ class GitHubService:
     def _request_json(self, url: str) -> Any:
         headers = {
             "Accept": "application/vnd.github+json",
-            "User-Agent": "VEGA-Network-Monitor/1.1.1",
+            "User-Agent": "VEGA-Network-Monitor/2.0.0-beta.1",
         }
         try:
             resp = requests.get(url, headers=headers, timeout=self.timeout)

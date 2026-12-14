@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,15 @@ from sign_manifest import sign_release_manifest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def to_numeric_windows_version(version: str) -> str:
+    """Extracts a 4-part numeric Windows version (major.minor.patch.0) from a semver/prerelease string."""
+    core = version.strip().lstrip("vV").split("-", 1)[0].split("+", 1)[0]
+    parts = [p for p in core.split(".") if re.fullmatch(r"\d+", p)]
+    while len(parts) < 4:
+        parts.append("0")
+    return ".".join(parts[:4])
 
 
 def find_iscc() -> str | None:
@@ -29,7 +39,8 @@ def find_iscc() -> str | None:
 
 def main() -> int:
     version = (ROOT / "version.txt").read_text(encoding="utf-8").strip()
-    print(f"Building VEGA v{version} for Windows...")
+    numeric_version = to_numeric_windows_version(version)
+    print(f"Building VEGA v{version} (Windows numeric version {numeric_version})...")
 
     # 1. PyInstaller standalone bundle
     subprocess.run(
@@ -44,7 +55,12 @@ def main() -> int:
         raise RuntimeError("Inno Setup (ISCC.exe) not found. Install Inno Setup 6 or 7 and retry.")
 
     subprocess.run(
-        [iscc, f"/DMyAppVersion={version}", str(ROOT / "installer" / "vega.iss")],
+        [
+            iscc,
+            f"/DMyAppVersion={version}",
+            f"/DMyNumericVersion={numeric_version}",
+            str(ROOT / "installer" / "vega.iss"),
+        ],
         cwd=ROOT,
         check=True,
     )

@@ -1,6 +1,9 @@
 ; VEGA Network Monitor — Production Inno Setup Script
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.1"
+  #define MyAppVersion "2.0.0-beta.1"
+#endif
+#ifndef MyNumericVersion
+  #define MyNumericVersion "2.0.0.0"
 #endif
 
 #define MyAppName "VEGA Network Monitor"
@@ -16,7 +19,8 @@ AppPublisher={#MyAppPublisher}
 AppMutex=VEGANetworkMonitorMutex
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
-VersionInfoVersion={#MyAppVersion}
+VersionInfoVersion={#MyNumericVersion}
+VersionInfoTextVersion={#MyAppVersion}
 UninstallDisplayName={#MyAppName}
 DefaultDirName={autopf}\VEGA
 DefaultGroupName=VEGA

@@ -4,8 +4,18 @@ from collections import deque
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
+from src.core.diagnostics import OutageStatus
 from src.core.network_engine import TelemetrySnapshot
 from src.system.theme_detector import ThemeMode
 from src.ui.theme import get_palette
@@ -44,18 +54,24 @@ class OverviewPage(QWidget):
 
     inspect_requested = Signal()
     nav_toggle_requested = Signal()
+    export_csv_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._theme = ThemeMode.LIGHT
         self._connected_state: bool | None = None
         self._connected_type = ""
+        self._outage_active = False
+        self._last_badge_sig: tuple[bool | None, str, bool, ThemeMode] | None = None
+        self._latest_snap: TelemetrySnapshot | None = None
         self._speed_unit = "Mbps"
         self._data_unit = "GB"
         self._dl_bit_unit = "Mbps"
         self._ul_bit_unit = "Mbps"
-        self._dl_history: deque[float] = deque([0.0] * 60, maxlen=60)
-        self._ul_history: deque[float] = deque([0.0] * 60, maxlen=60)
+        self._window_points = 60
+        self._dl_history: deque[float] = deque([0.0] * 60, maxlen=3600)
+        self._ul_history: deque[float] = deque([0.0] * 60, maxlen=3600)
+        self._x_axis = list(range(60))
         self._muted_labels: list[QLabel] = []
         self._muted_small_labels: list[QLabel] = []
 
@@ -118,13 +134,29 @@ class OverviewPage(QWidget):
         chart_hdr = QHBoxLayout()
         chart_title = QLabel("Live Bandwidth History")
         chart_title.setStyleSheet("font-size: 14px; font-weight: 600;")
-        chart_sub = QLabel("60-second throughput window")
-        self._muted_labels.append(chart_sub)
+        self.chart_sub = QLabel("60-second throughput window")
+        self._muted_labels.append(self.chart_sub)
         chart_hdr.addWidget(chart_title)
-        chart_hdr.addWidget(chart_sub)
+        chart_hdr.addWidget(self.chart_sub)
         chart_hdr.addStretch(1)
+
+        self.range_combo = QComboBox()
+        self.range_combo.addItem("1 min", 60)
+        self.range_combo.addItem("5 min", 300)
+        self.range_combo.addItem("15 min", 900)
+        self.range_combo.addItem("1 hour", 3600)
+        self.range_combo.currentIndexChanged.connect(self._on_range_changed)
+
+        self.export_btn = QPushButton("Export CSV")
+        self.export_btn.setObjectName("SecondaryButton")
+        self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.export_btn.clicked.connect(self.export_csv_requested.emit)
+
         self.dl_leg = QLabel("■ Download")
         self.ul_leg = QLabel("■ Upload")
+        chart_hdr.addWidget(self.range_combo)
+        chart_hdr.addWidget(self.export_btn)
+        chart_hdr.addSpacing(6)
         chart_hdr.addWidget(self.dl_leg)
         chart_hdr.addWidget(self.ul_leg)
         chart_layout.addLayout(chart_hdr)
@@ -135,9 +167,7 @@ class OverviewPage(QWidget):
         self.plot.setMouseEnabled(x=False, y=False)
         self.plot.hideButtons()
         self.plot.setLabel("left", "Mbps")
-        self.plot.getAxis("bottom").setTicks([[
-            (0, "-60s"), (15, "-45s"), (30, "-30s"), (45, "-15s"), (59, "Now")
-        ]])
+        self._update_x_ticks()
         self.dl_curve = self.plot.plot(pen=pg.mkPen("#2A14B4", width=2.2), fillLevel=0, brush=(67, 56, 202, 36))
         self.ul_curve = self.plot.plot(pen=pg.mkPen("#006C4E", width=2.0), fillLevel=0, brush=(0, 108, 78, 28))
         chart_layout.addWidget(self.plot, 1)
@@ -147,10 +177,10 @@ class OverviewPage(QWidget):
         bottom_row = QHBoxLayout()
         bottom_row.setSpacing(12)
         self.sess_dl_box, self.sess_ul_box, sess_card = self._build_summary_card(
-            "Current Transfer Session", "Since last connect"
+            "Current Transfer Session", "Since VEGA started"
         )
         self.tot_dl_box, self.tot_ul_box, tot_card = self._build_summary_card(
-            "Total Data Monitored", "Since VEGA started"
+            "Total Data Monitored", "Cumulative across sessions"
         )
         bottom_row.addWidget(sess_card, 1)
         bottom_row.addWidget(tot_card, 1)
@@ -203,7 +233,7 @@ class OverviewPage(QWidget):
         card.setObjectName("Card")
         lay = QVBoxLayout(card)
         lay.setContentsMargins(14, 12, 14, 12)
-        lay.setSpacing(6)
+        lay.setSpacing(5)
 
         hdr = QHBoxLayout()
         t = QLabel("Active Connection")
@@ -219,6 +249,7 @@ class OverviewPage(QWidget):
         self.conn_adapter = self._kv_row(lay, "Adapter", "Detecting...")
         self.conn_type = self._kv_row(lay, "Connection type", "—")
         self.conn_speed = self._kv_row(lay, "Link speed", "—")
+        self.conn_latency = self._kv_row(lay, "Latency", "Checking...")
         self.conn_uptime = self._kv_row(lay, "Monitoring uptime", "00d 00h 00m 00s")
         return card
 
@@ -289,6 +320,7 @@ class OverviewPage(QWidget):
             f"background-color: {p['surface_mid']}; color: {p['text_muted']}; border-radius: 6px;"
             "padding: 3px 10px; font-size: 11px; font-weight: 600;"
         )
+        self._last_badge_sig = None
         self._apply_status_badge_style()
 
         self.dl_tag.setStyleSheet(f"color: {p['primary']}; font-size: 11px; font-weight: 700;")
@@ -329,11 +361,21 @@ class OverviewPage(QWidget):
         self.ul_curve.setBrush(ul_fill)
 
     def _apply_status_badge_style(self) -> None:
+        sig = (self._connected_state, self._connected_type, self._outage_active, self._theme)
+        if sig == self._last_badge_sig:
+            return
+        self._last_badge_sig = sig
         p = get_palette(self._theme)
         if self._connected_state is False:
             self.status_badge.setText("● Disconnected")
             self.status_badge.setStyleSheet(
                 f"background-color: {p['error_soft']}; color: {p['error_text']}; border-radius: 10px;"
+                "padding: 3px 10px; font-size: 11px; font-weight: 600;"
+            )
+        elif self._outage_active:
+            self.status_badge.setText("● Internet Outage")
+            self.status_badge.setStyleSheet(
+                f"background-color: {p['warning_soft']}; color: {p['warning']}; border-radius: 10px;"
                 "padding: 3px 10px; font-size: 11px; font-weight: 600;"
             )
         else:
@@ -346,6 +388,26 @@ class OverviewPage(QWidget):
                 "padding: 3px 10px; font-size: 11px; font-weight: 600;"
             )
 
+    def _on_range_changed(self) -> None:
+        points = self.range_combo.currentData()
+        self._window_points = int(points) if points else 60
+        labels = {60: "60-second throughput window", 300: "5-minute throughput window", 900: "15-minute throughput window", 3600: "1-hour throughput window"}
+        self.chart_sub.setText(labels.get(self._window_points, f"{self._window_points}s window"))
+        self._update_x_ticks()
+        self._refresh_chart()
+
+    def _update_x_ticks(self) -> None:
+        n = self._window_points
+        if n <= 60:
+            ticks = [[(0, "-60s"), (15, "-45s"), (30, "-30s"), (45, "-15s"), (59, "Now")]]
+        elif n == 300:
+            ticks = [[(0, "-5m"), (75, "-3m45s"), (150, "-2m30s"), (225, "-1m15s"), (299, "Now")]]
+        elif n == 900:
+            ticks = [[(0, "-15m"), (225, "-11m"), (450, "-7m"), (675, "-3m"), (899, "Now")]]
+        else:
+            ticks = [[(0, "-60m"), (900, "-45m"), (1800, "-30m"), (2700, "-15m"), (3599, "Now")]]
+        self.plot.getAxis("bottom").setTicks(ticks)
+
     def set_units(self, speed_unit: str, data_unit: str) -> None:
         self._speed_unit = speed_unit
         self._data_unit = data_unit
@@ -354,14 +416,33 @@ class OverviewPage(QWidget):
 
     def _refresh_chart(self) -> None:
         factor = 1.0 / (1024 * 1024) if self._speed_unit == "MB/s" else 8.0 / 1_000_000
-        x = list(range(len(self._dl_history)))
-        self.dl_curve.setData(x, [v * factor for v in self._dl_history])
-        self.ul_curve.setData(x, [v * factor for v in self._ul_history])
+        dl_slice = list(self._dl_history)[-self._window_points :]
+        ul_slice = list(self._ul_history)[-self._window_points :]
+        if len(dl_slice) < self._window_points:
+            pad = [0.0] * (self._window_points - len(dl_slice))
+            dl_slice = pad + dl_slice
+            ul_slice = pad + ul_slice
+        n = len(dl_slice)
+        if len(self._x_axis) != n:
+            self._x_axis = list(range(n))
+        self.dl_curve.setData(self._x_axis, [v * factor for v in dl_slice])
+        self.ul_curve.setData(self._x_axis, [v * factor for v in ul_slice])
 
     def set_interval_label(self, interval_ms: int) -> None:
         self.interval_badge.setText(f"Auto-refresh {interval_ms / 1000:.1f}s")
 
-    def update_telemetry(self, snap: TelemetrySnapshot) -> None:
+    def update_outage_status(self, status: OutageStatus) -> None:
+        self._outage_active = bool(status.outage_active)
+        self.conn_latency.setText(status.summary)
+        self._apply_status_badge_style()
+
+    def refresh_from_latest(self) -> None:
+        """Re-renders the latest cached snapshot when returning from tray or another tab."""
+        if self._latest_snap is not None:
+            self._render_snapshot(self._latest_snap)
+        self._refresh_chart()
+
+    def _render_snapshot(self, snap: TelemetrySnapshot) -> None:
         self._connected_state = bool(snap.connected)
         self._connected_type = snap.connection_type
         self._apply_status_badge_style()
@@ -401,6 +482,13 @@ class OverviewPage(QWidget):
         self.conn_speed.setText(f"{snap.link_speed_mbps:,} Mbps" if snap.link_speed_mbps else "Unavailable")
         self.conn_uptime.setText(format_uptime(snap.uptime_seconds))
 
+    def update_telemetry(self, snap: TelemetrySnapshot, ui_visible: bool = True) -> None:
+        self._latest_snap = snap
         self._dl_history.append(float(snap.rx_bps))
         self._ul_history.append(float(snap.tx_bps))
+
+        if not ui_visible:
+            return
+
+        self._render_snapshot(snap)
         self._refresh_chart()

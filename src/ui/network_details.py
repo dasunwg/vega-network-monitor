@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
@@ -14,19 +16,31 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.core.diagnostics import DiagnosticCheck
 from src.core.network_details import UNAVAILABLE, AdapterInfo
 from src.system.theme_detector import ThemeMode
 from src.ui.theme import get_palette
 
 
+def _fmt_speed_compact(bps: float) -> str:
+    kbps = (max(0.0, bps) * 8.0) / 1_000.0
+    if kbps < 1_000.0:
+        return f"{kbps:.1f} Kbps"
+    return f"{kbps / 1_000.0:.2f} Mbps"
+
+
 class NetworkDetailsPage(QWidget):
-    """Non-scrollable Network Details page with clickable adapter inspector."""
+    """Network Details page with multi-adapter inspector, live speeds, diagnostics, and connection history."""
 
     nav_toggle_requested = Signal()
+    monitor_adapter_requested = Signal(str)  # "" means automatic selection
+    run_diagnostics_requested = Signal()
+    export_events_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._adapters: list[AdapterInfo] = []
+        self._adapter_speeds: dict[str, tuple[float, float]] = {}
         self._selected_adapter_name: str | None = None
         self._public_ip = "Checking..."
         self._muted_labels: list[QLabel] = []
@@ -35,7 +49,7 @@ class NetworkDetailsPage(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(12)
+        root.setSpacing(10)
 
         # Header
         header = QHBoxLayout()
@@ -57,8 +71,34 @@ class NetworkDetailsPage(QWidget):
         header.addWidget(sub)
         header.addStretch(1)
 
+        self.monitor_btn = QPushButton("Monitor Selected")
+        self.monitor_btn.setObjectName("SecondaryButton")
+        self.monitor_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.monitor_btn.clicked.connect(self._on_monitor_selected)
+
+        self.auto_monitor_btn = QPushButton("Auto (Best)")
+        self.auto_monitor_btn.setObjectName("SecondaryButton")
+        self.auto_monitor_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_monitor_btn.clicked.connect(lambda: self.monitor_adapter_requested.emit(""))
+
+        self.diagnostics_btn = QPushButton("Run Diagnostics")
+        self.diagnostics_btn.setObjectName("PrimaryButton")
+        self.diagnostics_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.diagnostics_btn.clicked.connect(self.run_diagnostics_requested.emit)
+
+        self.export_events_btn = QPushButton("Export History CSV")
+        self.export_events_btn.setObjectName("SecondaryButton")
+        self.export_events_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.export_events_btn.clicked.connect(self.export_events_requested.emit)
+
         self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.setObjectName("SecondaryButton")
+        self.refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        header.addWidget(self.monitor_btn)
+        header.addWidget(self.auto_monitor_btn)
+        header.addWidget(self.diagnostics_btn)
+        header.addWidget(self.export_events_btn)
         header.addWidget(self.refresh_btn)
         root.addLayout(header)
 
@@ -141,20 +181,36 @@ class NetworkDetailsPage(QWidget):
         t_hdr.addWidget(self.adapter_count)
         t_lay.addLayout(t_hdr)
 
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Adapter", "Description", "Type", "Link Speed", "Status"])
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(
+            ["Adapter", "Description", "Type", "Link Speed", "Live RX", "Live TX", "Status"]
+        )
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        for col in (2, 3, 4, 5, 6):
+            self.table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.table.cellClicked.connect(self._on_row_clicked)
         t_lay.addWidget(self.table, 1)
         root.addWidget(table_card, 1)
+
+        # Diagnostics & Recent Events Summary Card
+        diag_card = QFrame()
+        diag_card.setObjectName("Card")
+        d_lay = QHBoxLayout(diag_card)
+        d_lay.setContentsMargins(14, 8, 14, 8)
+        d_lay.setSpacing(16)
+
+        self.diag_summary_lbl = QLabel("Diagnostics: Click 'Run Diagnostics' to test adapter, gateway, DNS, and internet.")
+        self._muted_labels.append(self.diag_summary_lbl)
+        self.events_summary_lbl = QLabel("Connection History: Monitoring active")
+        self._muted_labels.append(self.events_summary_lbl)
+        d_lay.addWidget(self.diag_summary_lbl, 1)
+        d_lay.addWidget(self.events_summary_lbl, 1)
+        root.addWidget(diag_card)
 
         self.apply_theme(ThemeMode.LIGHT)
 
@@ -163,7 +219,9 @@ class NetworkDetailsPage(QWidget):
         for lbl in self._muted_labels:
             lbl.setStyleSheet(f"font-size: 11px; color: {p['text_muted']};")
         for hdr in self._section_headers:
-            hdr.setStyleSheet(f"font-size: 13px; font-weight: 600; padding-bottom: 4px; border-bottom: 1px solid {p['border']};")
+            hdr.setStyleSheet(
+                f"font-size: 13px; font-weight: 600; padding-bottom: 4px; border-bottom: 1px solid {p['border']};"
+            )
         for btn in self._copy_buttons:
             btn.setStyleSheet(
                 f"QPushButton {{ border: none; background: transparent; color: {p['primary']}; font-size: 10px; font-weight: 600; padding: 0 4px; }}"
@@ -206,6 +264,10 @@ class NetworkDetailsPage(QWidget):
         parent_layout.addLayout(row)
         return v
 
+    def _on_monitor_selected(self) -> None:
+        if self._selected_adapter_name:
+            self.monitor_adapter_requested.emit(self._selected_adapter_name)
+
     def set_adapters(self, adapters: list[AdapterInfo]) -> None:
         prev_name = self._selected_adapter_name
         self._adapters = adapters
@@ -216,14 +278,48 @@ class NetworkDetailsPage(QWidget):
             if prev_name and ad.name == prev_name:
                 target_row = row_idx
             speed_str = f"{ad.link_speed_mbps:,} Mbps" if ad.link_speed_mbps else UNAVAILABLE
+            rx_bps, tx_bps = self._adapter_speeds.get(ad.name, (0.0, 0.0))
             self.table.setItem(row_idx, 0, QTableWidgetItem(ad.name))
             self.table.setItem(row_idx, 1, QTableWidgetItem(ad.description))
             self.table.setItem(row_idx, 2, QTableWidgetItem(ad.adapter_type))
             self.table.setItem(row_idx, 3, QTableWidgetItem(speed_str))
-            self.table.setItem(row_idx, 4, QTableWidgetItem(ad.status))
+            self.table.setItem(row_idx, 4, QTableWidgetItem(_fmt_speed_compact(rx_bps)))
+            self.table.setItem(row_idx, 5, QTableWidgetItem(_fmt_speed_compact(tx_bps)))
+            self.table.setItem(row_idx, 6, QTableWidgetItem(ad.status))
         if adapters:
             self.table.selectRow(target_row)
             self._show_adapter(adapters[target_row])
+
+    def update_adapter_speeds(self, adapter_speeds: dict[str, tuple[float, float]]) -> None:
+        self._adapter_speeds = adapter_speeds or {}
+        for row_idx, ad in enumerate(self._adapters):
+            rx_bps, tx_bps = self._adapter_speeds.get(ad.name, (0.0, 0.0))
+            self.table.setItem(row_idx, 4, QTableWidgetItem(_fmt_speed_compact(rx_bps)))
+            self.table.setItem(row_idx, 5, QTableWidgetItem(_fmt_speed_compact(tx_bps)))
+
+    def set_diagnostics_results(self, checks: list[DiagnosticCheck]) -> None:
+        if not checks:
+            self.diag_summary_lbl.setText("Diagnostics: No results returned.")
+            return
+        parts = [f"{c.name}: {c.status}" for c in checks]
+        self.diag_summary_lbl.setText("Diagnostics — " + " | ".join(parts))
+        self.diag_summary_lbl.setToolTip("\n".join(f"[{c.status}] {c.name}: {c.detail}" for c in checks))
+
+    def set_recent_events(self, events: list[dict]) -> None:
+        if not events:
+            self.events_summary_lbl.setText("Connection History: No state changes recorded yet.")
+            return
+        latest = events[0]
+        ts_str = datetime.fromtimestamp(float(latest["ts"])).strftime("%H:%M:%S")
+        self.events_summary_lbl.setText(
+            f"Latest Event ({ts_str}): {latest['event_type']} · {latest['adapter_name']}"
+        )
+        self.events_summary_lbl.setToolTip(
+            "\n".join(
+                f"{datetime.fromtimestamp(float(e['ts'])).strftime('%Y-%m-%d %H:%M:%S')} [{e['event_type']}] {e['adapter_name']}: {e['detail']}"
+                for e in events[:10]
+            )
+        )
 
     def set_public_ip(self, ip: str, ok: bool) -> None:
         self._public_ip = ip

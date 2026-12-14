@@ -4,7 +4,7 @@ import logging
 import socket
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import psutil
 from PySide6.QtCore import QObject, QThread, Signal
@@ -51,6 +51,7 @@ class TelemetrySnapshot:
     total_rx_bytes: int
     total_tx_bytes: int
     uptime_seconds: int
+    adapter_speeds: dict[str, tuple[float, float]] = field(default_factory=dict)
 
 
 def infer_connection_type(name: str) -> str:
@@ -176,6 +177,8 @@ class NetworkEngineWorker(QObject):
 
     snapshot_ready = Signal(object)
 
+    _ADAPTER_CACHE_TTL_SEC = 5.0
+
     def __init__(
         self,
         initial_total_rx: int = 0,
@@ -194,9 +197,19 @@ class NetworkEngineWorker(QObject):
         self._last_counter_keys: tuple[str, ...] | None = None
         self._last_match_sig: tuple[str, bool, bool] | None = None
         self._last_mismatch_mono: float = 0.0
+        self._cached_adapter: tuple[str, str, int, bool] | None = None
+        self._cached_adapter_mono: float = 0.0
+        self._selected_adapter_override: str | None = None
 
     def set_interval_ms(self, interval_ms: int) -> None:
         self._interval_ms = max(250, interval_ms)
+
+    def set_selected_adapter(self, adapter_name: str | None) -> None:
+        """Selects a specific adapter to monitor, or None/'' for automatic selection."""
+        clean = (adapter_name or "").strip() or None
+        if clean != self._selected_adapter_override:
+            self._selected_adapter_override = clean
+            self._cached_adapter = None
 
     def stop(self) -> None:
         self._running = False
@@ -209,6 +222,46 @@ class NetworkEngineWorker(QObject):
         except Exception:
             logger.exception("Failed to read psutil.net_io_counters")
             return None
+
+    def _resolve_active_adapter(self, counters: dict | None, now_mono: float) -> tuple[str, str, int, bool]:
+        if self._selected_adapter_override:
+            name = self._selected_adapter_override
+            if counters is not None and name in counters:
+                ctype = infer_connection_type(name)
+                if (
+                    self._cached_adapter is not None
+                    and self._cached_adapter[0] == name
+                    and (now_mono - self._cached_adapter_mono) < self._ADAPTER_CACHE_TTL_SEC
+                ):
+                    return self._cached_adapter
+                speed = 0
+                is_up = True
+                try:
+                    st = psutil.net_if_stats().get(name)
+                    if st is not None:
+                        speed = int(st.speed or 0)
+                        is_up = bool(st.isup)
+                except Exception:
+                    pass
+                self._cached_adapter = (name, ctype, speed, is_up)
+                self._cached_adapter_mono = now_mono
+                return self._cached_adapter
+
+        keys = tuple(sorted(counters.keys())) if counters is not None else None
+        cache_valid = (
+            self._cached_adapter is not None
+            and self._cached_adapter[3] is True
+            and (now_mono - self._cached_adapter_mono) < self._ADAPTER_CACHE_TTL_SEC
+            and keys == self._last_counter_keys
+            and (counters is None or self._cached_adapter[0] in counters)
+        )
+        if cache_valid and self._cached_adapter is not None:
+            return self._cached_adapter
+
+        selected = select_active_adapter(counters)
+        self._cached_adapter = selected
+        self._cached_adapter_mono = now_mono
+        return selected
 
     def _log_counter_keys(self, counters: dict | None, adapter_name: str, connected: bool) -> None:
         if counters is None:
@@ -248,6 +301,7 @@ class NetworkEngineWorker(QObject):
         rx_bps: float,
         tx_bps: float,
         uptime_seconds: int,
+        adapter_speeds: dict[str, tuple[float, float]] | None = None,
     ) -> TelemetrySnapshot:
         return TelemetrySnapshot(
             connected=connected,
@@ -261,6 +315,7 @@ class NetworkEngineWorker(QObject):
             total_rx_bytes=self._total_rx,
             total_tx_bytes=self._total_tx,
             uptime_seconds=uptime_seconds,
+            adapter_speeds=adapter_speeds or {},
         )
 
     def run(self) -> None:
@@ -271,7 +326,7 @@ class NetworkEngineWorker(QObject):
         prev_counters = self._read_counters()
         prev_time = time.monotonic()
 
-        adapter_name, ctype, link_speed, connected = select_active_adapter(prev_counters)
+        adapter_name, ctype, link_speed, connected = self._resolve_active_adapter(prev_counters, prev_time)
         self._log_counter_keys(prev_counters, adapter_name, connected)
         initial_snap = self._build_snapshot(connected, adapter_name, ctype, link_speed, 0.0, 0.0, 0)
         logger.info(
@@ -292,7 +347,7 @@ class NetworkEngineWorker(QObject):
             now = time.monotonic()
             elapsed = max(now - prev_time, 0.001)
             curr_counters = self._read_counters()
-            adapter_name, ctype, link_speed, connected = select_active_adapter(curr_counters)
+            adapter_name, ctype, link_speed, connected = self._resolve_active_adapter(curr_counters, now)
             self._log_counter_keys(curr_counters, adapter_name, connected)
 
             rx_bps = 0.0
@@ -301,6 +356,7 @@ class NetworkEngineWorker(QObject):
             delta_tx = 0
             curr_rx = 0
             curr_tx = 0
+            adapter_speeds: dict[str, tuple[float, float]] = {}
 
             if curr_counters is None:
                 # Failed counter read: reset baseline so recovery won't spike, emit 0 speeds
@@ -310,6 +366,16 @@ class NetworkEngineWorker(QObject):
                 prev_counters = curr_counters
                 prev_time = now
             else:
+                # Compute per-adapter speeds without double-counting totals
+                for nic_name, curr_nic in curr_counters.items():
+                    if "loopback" in nic_name.lower() or nic_name.lower() == "lo":
+                        continue
+                    prev_nic = prev_counters.get(nic_name)
+                    if prev_nic is not None:
+                        d_rx = max(0, int(curr_nic.bytes_recv) - int(prev_nic.bytes_recv))
+                        d_tx = max(0, int(curr_nic.bytes_sent) - int(prev_nic.bytes_sent))
+                        adapter_speeds[nic_name] = (d_rx / elapsed, d_tx / elapsed)
+
                 if connected and adapter_name in curr_counters:
                     curr = curr_counters[adapter_name]
                     curr_rx = int(curr.bytes_recv)
@@ -354,6 +420,7 @@ class NetworkEngineWorker(QObject):
                     rx_bps,
                     tx_bps,
                     uptime_sec,
+                    adapter_speeds=adapter_speeds,
                 )
             )
 
@@ -379,6 +446,9 @@ class NetworkEngine(QObject):
 
     def set_interval_ms(self, interval_ms: int) -> None:
         self._worker.set_interval_ms(interval_ms)
+
+    def set_selected_adapter(self, adapter_name: str | None) -> None:
+        self._worker.set_selected_adapter(adapter_name)
 
     def stop(self) -> None:
         self._worker.stop()

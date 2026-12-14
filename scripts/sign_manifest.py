@@ -46,7 +46,7 @@ def generate_keypair(out_dir: Path) -> None:
 def sign_release_manifest(installer_path: Path, version: str, private_key_b64: str, out_path: Path) -> Path:
     sha256 = compute_sha256(installer_path)
     payload = {
-        "version": version.lstrip("vV"),
+        "version": version.strip().lstrip("vV"),
         "filename": installer_path.name,
         "sha256": sha256,
         "size": installer_path.stat().st_size,
@@ -66,7 +66,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="VEGA release manifest signing utility")
     parser.add_argument("--generate-keys", type=Path, help="Generate Ed25519 keypair in directory")
     parser.add_argument("--installer", type=Path, help="Path to Vega-Setup-{version}.exe")
-    parser.add_argument("--version", type=str, help="Release semantic version (e.g. 1.1.1)")
+    parser.add_argument("--version", type=str, help="Release semantic version (e.g. 2.0.0-beta.1)")
     parser.add_argument("--private-key-file", type=Path, help="Path to base64 Ed25519 private key")
     parser.add_argument("--out", type=Path, default=Path("dist/release/manifest.json"))
     args = parser.parse_args()
